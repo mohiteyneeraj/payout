@@ -15,7 +15,8 @@
   <div class="header-title">Interviewer Payouts</div>
   <div id="adminNav" class="admin-nav hidden">
     <button id="navMine" class="nav-tab">My Payouts</button>
-    <button id="navPayouts" class="nav-tab">Payouts</button>
+    <button id="navLedger" class="nav-tab">All Payouts</button>
+    <button id="navPayouts" class="nav-tab">Interviewers</button>
     <button id="navPanelists" class="nav-tab">Panelists</button>
     <button id="navAnalytics" class="nav-tab">Analytics</button>
     <button id="navAgreements" class="nav-tab">Agreements</button>
@@ -98,6 +99,48 @@
     <div id="adminTable" class="admin-table"></div>
 
     <p id="statusFooterAdmin" class="status-footer"></p>
+  </section>
+
+  <!-- ── Screen: admin — All Payouts (every stream, from the Payout Ledger) ── -->
+  <section id="screenAdminLedger" class="dashboard hidden">
+    <div class="dash-header ledger-header">
+      <div>
+        <div class="dash-hello">All Payouts</div>
+        <div class="dash-sub" id="ledgerSummary"></div>
+      </div>
+      <div class="ledger-controls">
+        <select id="ledgerMonth" class="ledger-select" aria-label="Month"></select>
+        <button id="ledgerRefresh" class="btn-outline" title="Re-read the Payout Ledger sheet">↻ Refresh</button>
+      </div>
+    </div>
+
+    <div id="ledgerChips" class="chip-row" role="tablist" aria-label="Payout category"></div>
+    <div id="ledgerStats" class="stat-row"></div>
+
+    <div class="analytics-grid">
+      <div id="ledgerTrend" class="chart-card"></div>
+      <div id="ledgerBreakdown" class="chart-card"></div>
+    </div>
+
+    <div class="admin-toolbar">
+      <input type="text" id="ledgerSearch" class="admin-search" placeholder="Search by name or email…">
+    </div>
+    <div id="ledgerTable" class="admin-table"></div>
+    <p id="ledgerFooter" class="status-footer"></p>
+  </section>
+
+  <!-- ── Screen: admin — one person's payouts across every stream ──── -->
+  <section id="screenAdminLedgerDetail" class="dashboard hidden">
+    <div class="dash-header">
+      <div>
+        <button id="ledgerBack" class="btn-link admin-back">← All payouts</button>
+        <div class="dash-hello" id="ledgerDetailName"></div>
+        <div class="dash-sub" id="ledgerDetailSub"></div>
+      </div>
+    </div>
+    <div id="ledgerDetailChips" class="chip-row" role="tablist" aria-label="Payout category"></div>
+    <div id="ledgerDetailStats" class="stat-row"></div>
+    <div id="ledgerDetailMonths" class="month-list"></div>
   </section>
 
   <!-- ── Screen: admin — Panelists tab ────────────────────────────── -->

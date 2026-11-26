@@ -311,3 +311,50 @@ input[type=email]:focus, input[type=text]:focus { border-color: var(--yellow-dar
 }
 .add-panelist-form input { text-align: left; }
 @media (max-width: 720px) { .add-panelist-form { grid-template-columns: 1fr; } }
+
+/* ── All Payouts (ledger) ─────────────────────────────────────────────── */
+.ledger-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.ledger-controls { display: flex; gap: 8px; align-items: center; }
+.ledger-select {
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
+  font-size: 13px; background: var(--card-bg); color: var(--text); cursor: pointer;
+}
+.chip-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 8px;
+  background: var(--card-bg); border: 1px solid var(--border); color: var(--text);
+  border-radius: 999px; padding: 7px 14px; font-size: 13px; font-weight: 600;
+  cursor: pointer; transition: background .15s, border-color .15s;
+}
+.chip:hover { border-color: var(--yellow-dark); }
+.chip.active { background: var(--black); border-color: var(--black); color: var(--yellow); }
+.chip-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.chip-amt { font-weight: 500; color: var(--text-muted); font-size: 12px; }
+.chip.active .chip-amt { color: rgba(255,255,255,.7); }
+
+.ledger-row { grid-template-columns: 1.3fr 1.6fr 2fr .6fr .9fr; }
+.cat-badges { display: flex; gap: 4px; flex-wrap: wrap; }
+.cat-badge {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600;
+  padding: 2px 8px; border-radius: 999px; background: var(--bg); color: var(--text); white-space: nowrap;
+}
+.internal-tag { font-size: 10px; font-weight: 700; color: var(--text-muted); margin-left: 6px; text-transform: uppercase; }
+
+.breakdown { display: flex; flex-direction: column; gap: 10px; }
+.breakdown-row { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; cursor: pointer; }
+.breakdown-row:hover .breakdown-name { text-decoration: underline; }
+.breakdown-name { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.breakdown-val { font-size: 12px; font-weight: 700; text-align: right; white-space: nowrap; }
+.breakdown-track { grid-column: 1 / -1; height: 6px; background: var(--bg); border-radius: 3px; overflow: hidden; }
+.breakdown-fill { height: 100%; border-radius: 3px; }
+.breakdown-sub { grid-column: 1 / -1; font-size: 11px; color: var(--text-muted); margin-top: -2px; }
+
+.status-pill { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px;
+  padding: 2px 6px; border-radius: 4px; margin-left: 6px; background: var(--bg); color: var(--text-muted); }
+.status-pill.st-paid { background: #E8F9EE; color: var(--green); }
+.status-pill.st-on-hold, .status-pill.st-disputed { background: #FDECEC; color: var(--red); }
+
+@media (max-width: 720px) {
+  .ledger-row { grid-template-columns: 1.4fr .6fr .9fr; }
+  .ledger-row > :nth-child(2), .ledger-row > :nth-child(3) { display: none; }
+}

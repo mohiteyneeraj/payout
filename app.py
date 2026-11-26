@@ -18,6 +18,7 @@ import auth
 import payouts_loader as pl
 import panelists
 import sheets_store as store
+import ledger_loader as ledger
 
 app = Flask(__name__, static_folder='static')
 
@@ -195,6 +196,23 @@ def api_admin_summary():
     if not _require_admin():
         return jsonify({'ok': False, 'error': 'Not authorized'}), 403
     return jsonify({'ok': True, 'monthly': panelists.get_org_monthly_totals()})
+
+
+@app.route('/api/admin/ledger')
+def api_admin_ledger():
+    """All payout streams from the Payout Ledger sheet, for the category view."""
+    if not _require_admin():
+        return jsonify({'ok': False, 'error': 'Not authorized'}), 403
+    if request.args.get('refresh'):
+        ledger.load(force=True)
+    return jsonify({'ok': True, **ledger.overview()})
+
+
+@app.route('/api/admin/ledger/payee/<path:payee_id>')
+def api_admin_ledger_payee(payee_id):
+    if not _require_admin():
+        return jsonify({'ok': False, 'error': 'Not authorized'}), 403
+    return jsonify({'ok': True, **ledger.payee_detail(payee_id)})
 
 
 @app.route('/api/admin/pins')

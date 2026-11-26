@@ -6,11 +6,14 @@
   const screenAdminAnalytics   = document.getElementById('screenAdminAnalytics');
   const screenAdminAgreements  = document.getElementById('screenAdminAgreements');
   const screenAdminDetail      = document.getElementById('screenAdminDetail');
+  const screenAdminLedger      = document.getElementById('screenAdminLedger');
+  const screenAdminLedgerDetail = document.getElementById('screenAdminLedgerDetail');
   const logoutBtn              = document.getElementById('logoutBtn');
 
   const adminNav      = document.getElementById('adminNav');
   const navMine       = document.getElementById('navMine');
   const navPayouts    = document.getElementById('navPayouts');
+  const navLedger     = document.getElementById('navLedger');
   const navPanelists  = document.getElementById('navPanelists');
   const navAnalytics  = document.getElementById('navAnalytics');
   const navAgreements = document.getElementById('navAgreements');
@@ -91,8 +94,10 @@
   let adminSort = { key: 'name', dir: 1 };
 
   const LOGGED_IN_SCREENS = [screenDashboard, screenAdminList, screenAdminPanelists,
-                              screenAdminAnalytics, screenAdminAgreements, screenAdminDetail];
-  const WIDE_SCREENS      = [screenAdminList, screenAdminPanelists, screenAdminAnalytics, screenAdminDetail];
+                              screenAdminAnalytics, screenAdminAgreements, screenAdminDetail,
+                              screenAdminLedger, screenAdminLedgerDetail];
+  const WIDE_SCREENS      = [screenAdminList, screenAdminPanelists, screenAdminAnalytics, screenAdminDetail,
+                              screenAdminLedger, screenAdminLedgerDetail];
 
   function showScreen(el) {
     [screenEmail, ...LOGGED_IN_SCREENS].forEach(s => s.classList.add('hidden'));
@@ -104,6 +109,7 @@
     previewJump.classList.toggle('hidden', !(loggedIn && isAdmin));
     navMine.classList.toggle('active', el === screenDashboard);
     navPayouts.classList.toggle('active', el === screenAdminList || el === screenAdminDetail);
+    navLedger.classList.toggle('active', el === screenAdminLedger || el === screenAdminLedgerDetail);
     navPanelists.classList.toggle('active', el === screenAdminPanelists);
     navAnalytics.classList.toggle('active', el === screenAdminAnalytics);
     navAgreements.classList.toggle('active', el === screenAdminAgreements);
@@ -469,6 +475,7 @@
   // ── Admin: directory + drill-down ────────────────────────────────────
   navMine.addEventListener('click', () => loadDashboard());
   navPayouts.addEventListener('click', () => loadAdminList());
+  navLedger.addEventListener('click', () => loadLedger());
   navPanelists.addEventListener('click', () => loadAdminPanelists());
   navAnalytics.addEventListener('click', () => loadAdminAnalytics());
   navAgreements.addEventListener('click', () => showScreen(screenAdminAgreements));
@@ -761,6 +768,217 @@
     } else {
       data.months.forEach(m => adminDetailMonths.appendChild(renderMonthCard(m, data.details[m.month] || [])));
     }
+  }
+
+  // ── Admin: All Payouts (every stream, from the Payout Ledger sheet) ──
+  const STREAM_COLORS = {
+    'Interview': '#3B82F6', 'Interview review': '#93C5FD', 'Second opinion': '#8B5CF6',
+    'Demo evaluation': '#F59E0B', 'First-class review': '#10B981', 'Training mock': '#EF4444',
+  };
+  const STREAM_UNITS = {
+    'Interview': 'interview', 'Interview review': 'review', 'Second opinion': 'review',
+    'Demo evaluation': 'demo', 'First-class review': 'review', 'Training mock': 'mock',
+  };
+  const streamColor = s => STREAM_COLORS[s] || '#9CA3AF';
+  const dot = s => `<span class="chip-dot" style="background:${streamColor(s)}"></span>`;
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+  const ledgerEls = {
+    summary: document.getElementById('ledgerSummary'), month: document.getElementById('ledgerMonth'),
+    refresh: document.getElementById('ledgerRefresh'), chips: document.getElementById('ledgerChips'),
+    stats: document.getElementById('ledgerStats'), trend: document.getElementById('ledgerTrend'),
+    breakdown: document.getElementById('ledgerBreakdown'), search: document.getElementById('ledgerSearch'),
+    table: document.getElementById('ledgerTable'), footer: document.getElementById('ledgerFooter'),
+    back: document.getElementById('ledgerBack'), dName: document.getElementById('ledgerDetailName'),
+    dSub: document.getElementById('ledgerDetailSub'), dChips: document.getElementById('ledgerDetailChips'),
+    dStats: document.getElementById('ledgerDetailStats'), dMonths: document.getElementById('ledgerDetailMonths'),
+  };
+  const ledgerState = { data: null, stream: '', month: '', detail: null, detailStream: '' };
+
+  // amount + count for one person (or the org) under the current stream/month filter
+  function sumStreams(streams, stream, month) {
+    let amount = 0, count = 0;
+    Object.entries(streams).forEach(([s, months]) => {
+      if (stream && s !== stream) return;
+      Object.entries(months).forEach(([m, v]) => {
+        if (month && m !== month) return;
+        amount += v.amount; count += v.count;
+      });
+    });
+    return { amount, count };
+  }
+
+  function renderChips(container, streams, totals, active, onPick) {
+    const all = streams.reduce((s, x) => s + (totals[x] || 0), 0);
+    container.innerHTML = [['', 'All', all], ...streams.map(s => [s, s, totals[s] || 0])].map(([key, label, amt]) => `
+      <button class="chip${key === active ? ' active' : ''}" data-key="${escapeHtml(key)}" role="tab"
+              aria-selected="${key === active}">
+        ${key ? dot(key) : ''}${escapeHtml(label)}<span class="chip-amt">${money(amt)}</span>
+      </button>`).join('');
+    container.querySelectorAll('.chip').forEach(b => b.addEventListener('click', () => onPick(b.dataset.key)));
+  }
+
+  async function loadLedger(force) {
+    showScreen(screenAdminLedger);
+    if (!ledgerState.data || force) {
+      showLoading(ledgerEls.table);
+      ledgerEls.stats.innerHTML = '';
+      const data = await api('/api/admin/ledger' + (force ? '?refresh=1' : ''));
+      if (!data.ok) { showScreen(screenEmail); return; }
+      ledgerState.data = data;
+      ledgerEls.month.innerHTML = '<option value="">All months</option>' +
+        data.months.map(m => `<option value="${m.month}">${escapeHtml(m.label)}</option>`).join('');
+      ledgerEls.month.value = ledgerState.month;
+    }
+    renderLedger();
+  }
+
+  function renderLedger() {
+    const d = ledgerState.data, { stream, month } = ledgerState;
+    const totals = {};
+    d.streams.forEach(s => { totals[s] = sumStreams({ [s]: d.totals[s] || {} }, '', month).amount; });
+    renderChips(ledgerEls.chips, d.streams, totals, stream, key => { ledgerState.stream = key; renderLedger(); });
+
+    const people = d.payees.map(p => ({ ...p, ...sumStreams(p.streams, stream, month) }))
+      .filter(p => p.count > 0);
+    const org = sumStreams(d.totals, stream, month);
+    const monthLabel = month ? (d.months.find(m => m.month === month) || {}).label : '';
+    const period = monthLabel || (d.months.length
+      ? `${shortMonthLabel(d.months[d.months.length - 1].label)} – ${shortMonthLabel(d.months[0].label)}` : '');
+    ledgerEls.summary.textContent = `${stream || 'All categories'} · ${period}`;
+
+    const unit = stream ? (STREAM_UNITS[stream] || 'item') : 'item';
+    ledgerEls.stats.innerHTML = [
+      statCard({ label: 'Total payout', value: money(org.amount), sub: period }),
+      statCard({ label: 'People', value: people.length }),
+      statCard({ label: stream ? `${unit}s` : 'Items', value: org.count.toLocaleString('en-IN') }),
+      statCard({ label: 'Avg / person', value: money(people.length ? org.amount / people.length : 0) }),
+    ].join('');
+
+    // trend: one bar per month for the chosen category (all months, even when one is picked)
+    const trendRows = d.months.slice().reverse().map(m => {
+      const v = sumStreams(d.totals, stream, m.month);
+      return { label: m.label, shortLabel: shortMonthLabel(m.label), value: v.amount, sub: plural(v.count, unit) };
+    });
+    renderTrendChart(ledgerEls.trend, trendRows, { title: `${stream || 'All categories'} — payout per month` });
+
+    // breakdown: share by category (All) or top people (one category)
+    if (!stream) {
+      const rows = d.streams.map(s => ({ s, ...sumStreams({ [s]: d.totals[s] || {} }, '', month) }))
+        .filter(r => r.count).sort((a, b) => b.amount - a.amount);
+      const max = Math.max(1, ...rows.map(r => r.amount));
+      ledgerEls.breakdown.innerHTML = `<div class="chart-title">By category${monthLabel ? ` — ${escapeHtml(monthLabel)}` : ''}</div>
+        <div class="breakdown">${rows.map(r => `
+          <div class="breakdown-row" data-key="${escapeHtml(r.s)}" title="Show only ${escapeHtml(r.s)}">
+            <div class="breakdown-name">${dot(r.s)}${escapeHtml(r.s)}</div>
+            <div class="breakdown-val">${money(r.amount)} · ${Math.round(r.amount / (org.amount || 1) * 100)}%</div>
+            <div class="breakdown-track"><div class="breakdown-fill" style="width:${Math.max(2, r.amount / max * 100)}%;background:${streamColor(r.s)}"></div></div>
+            <div class="breakdown-sub">${plural(r.count, STREAM_UNITS[r.s] || 'item')}</div>
+          </div>`).join('')}</div>`;
+      ledgerEls.breakdown.querySelectorAll('.breakdown-row').forEach(el =>
+        el.addEventListener('click', () => { ledgerState.stream = el.dataset.key; renderLedger(); }));
+    } else {
+      const top = people.slice().sort((a, b) => b.amount - a.amount).slice(0, 8)
+        .map(p => ({ label: p.name, value: p.amount }));
+      renderLeaderboard(ledgerEls.breakdown, top, { title: `Top ${stream.toLowerCase()} payouts` });
+    }
+
+    renderLedgerTable(people);
+    ledgerEls.footer.textContent = `Source: Payout Ledger sheet · last read ${d.last_loaded}` +
+      (d.error ? ` · ${d.error}` : '');
+  }
+
+  function renderLedgerTable(people) {
+    const q = ledgerEls.search.value.trim().toLowerCase();
+    const list = people.filter(p => !q || p.name.toLowerCase().includes(q) || (p.email || '').toLowerCase().includes(q))
+      .sort((a, b) => b.amount - a.amount);
+    const t = ledgerEls.table;
+    t.innerHTML = `<div class="admin-row admin-row-head ledger-row">
+      <div>Name</div><div>Email</div><div>Categories</div><div>Items</div><div style="text-align:right">Total</div></div>`;
+    if (!list.length) { t.insertAdjacentHTML('beforeend', '<div class="empty-state">No matches.</div>'); return; }
+    list.forEach(p => {
+      const cats = Object.keys(p.streams).filter(s => sumStreams(p.streams, s, ledgerState.month).count);
+      const row = document.createElement('div');
+      row.className = 'admin-row ledger-row';
+      row.innerHTML = `
+        <div>${escapeHtml(p.name)}${p.internal ? '<span class="internal-tag">internal</span>' : ''}</div>
+        <div class="admin-email">${escapeHtml(p.email || '—')}</div>
+        <div class="cat-badges">${cats.map(s => `<span class="cat-badge">${dot(s)}${escapeHtml(s)}</span>`).join('')}</div>
+        <div>${p.count}</div>
+        <div class="admin-amount">${money(p.amount)}</div>`;
+      row.addEventListener('click', () => loadLedgerDetail(p.payee_id));
+      t.appendChild(row);
+    });
+  }
+
+  ledgerEls.search.addEventListener('input', () => renderLedger());
+  ledgerEls.month.addEventListener('change', () => { ledgerState.month = ledgerEls.month.value; renderLedger(); });
+  ledgerEls.refresh.addEventListener('click', () => loadLedger(true));
+  ledgerEls.back.addEventListener('click', () => loadLedger());
+
+  async function loadLedgerDetail(pid) {
+    showScreen(screenAdminLedgerDetail);
+    showLoading(ledgerEls.dMonths);
+    ledgerEls.dStats.innerHTML = ''; ledgerEls.dChips.innerHTML = '';
+    const data = await api(`/api/admin/ledger/payee/${encodeURIComponent(pid)}`);
+    if (!data.ok) return;
+    ledgerState.detail = data;
+    ledgerState.detailStream = data.streams.includes(ledgerState.stream) ? ledgerState.stream : '';
+    renderLedgerDetail();
+  }
+
+  function renderLedgerDetail() {
+    const d = ledgerState.detail, stream = ledgerState.detailStream;
+    ledgerEls.dName.textContent = d.name;
+    const totals = {};
+    d.months.forEach(m => m.rows.forEach(r => { totals[r.stream] = (totals[r.stream] || 0) + r.amount; }));
+    renderChips(ledgerEls.dChips, d.streams, totals, stream, key => { ledgerState.detailStream = key; renderLedgerDetail(); });
+
+    const months = d.months.map(m => {
+      const rows = m.rows.filter(r => !stream || r.stream === stream);
+      return { ...m, rows, amount: rows.reduce((s, r) => s + r.amount, 0) };
+    }).filter(m => m.rows.length);
+    const total = months.reduce((s, m) => s + m.amount, 0);
+    const items = months.reduce((s, m) => s + m.rows.length, 0);
+    const paid = months.reduce((s, m) => s + m.rows.filter(r => r.status === 'paid').reduce((a, r) => a + r.amount, 0), 0);
+    ledgerEls.dSub.textContent = `${d.email || 'no email on file'} · ${d.streams.join(', ')}`;
+    ledgerEls.dStats.innerHTML = [
+      statCard({ label: stream || 'All categories', value: money(total), sub: plural(items, 'item') }),
+      statCard({ label: 'Months', value: months.length }),
+      statCard({ label: 'Marked paid', value: money(paid), sub: total ? `${Math.round(paid / total * 100)}% of total` : '' }),
+    ].join('');
+
+    ledgerEls.dMonths.innerHTML = months.length ? '' : '<div class="empty-state">Nothing to show.</div>';
+    months.forEach(m => {
+      const byStream = {};
+      m.rows.forEach(r => { byStream[r.stream] = (byStream[r.stream] || 0) + 1; });
+      const card = document.createElement('div');
+      card.className = 'month-card';
+      card.innerHTML = `
+        <div class="month-row">
+          <div>
+            <div class="month-name">${escapeHtml(m.label)}</div>
+            <div class="month-count">${Object.entries(byStream).map(([s, n]) =>
+              `${plural(n, STREAM_UNITS[s] || 'item')}${stream ? '' : ` (${escapeHtml(s)})`}`).join(' · ')}</div>
+          </div>
+          <div style="display:flex; align-items:center;">
+            <div class="month-amount">${money(m.amount)}</div><div class="month-chevron">▶</div>
+          </div>
+        </div>
+        <div class="month-details hidden">${m.rows.map(r => `
+          <div class="detail-row">
+            <div>
+              <span class="detail-candidate">${escapeHtml(r.candidate || '—')}</span>
+              ${stream ? '' : `<span class="cat-badge">${dot(r.stream)}${escapeHtml(r.stream)}</span>`}
+              <span class="status-pill st-${escapeHtml(r.status.replace(/\s+/g, '-'))}">${escapeHtml(r.status)}</span>
+              <div class="detail-meta">${escapeHtml([r.detail === r.stream ? '' : r.detail, r.date].filter(Boolean).join(' · '))}</div>
+            </div>
+            <div class="detail-amount">${money(r.amount)}</div>
+          </div>`).join('')}</div>`;
+      const head = card.querySelector('.month-row'), body = card.querySelector('.month-details');
+      head.addEventListener('click', () => body.classList.toggle('hidden', !card.classList.toggle('open')));
+      ledgerEls.dMonths.appendChild(card);
+    });
   }
 
   // ── Boot: check if already logged in ─────────────────────────────────

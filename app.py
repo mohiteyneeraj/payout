@@ -27,6 +27,8 @@ _SECRET_FILE = os.path.join(os.path.dirname(__file__), 'data', 'secret_key.json'
 # First month panelists are asked to acknowledge/sign off on their payout —
 # earlier months stay informational-only (no sign-off asked retroactively).
 ACK_START_MONTH = os.environ.get('ACK_START_MONTH', '2026-08')
+# Every month up to and including this one has been paid out; later months show as pending.
+PAID_THROUGH = os.environ.get('PAID_THROUGH', '2026-10')
 
 
 def _get_secret_key() -> str:
@@ -136,13 +138,13 @@ def _apply_ack_status(data: dict, email: str) -> dict:
     return data
 
 
-def _my_payouts() -> dict:
+def _payouts_for(db_id: str, email: str, phone: str = '') -> dict:
     """Interviews + second opinions (payouts_loader) plus demo evaluations, first-class reviews
-    and training mocks (Payout Ledger) for the logged-in person."""
-    db_id = session['db_id']
-    data = pl.get_payouts_for(db_id) if not db_id.startswith('manual::') else {'months': [], 'details': {}}
-    phone = panelists.phone_for_email(session.get('email', ''))
-    extra = ledger.personal_months('' if db_id.startswith('manual::') else db_id, session.get('email', ''), phone)
+    and training mocks (Payout Ledger) for one person; each month flagged paid / pending."""
+    manual = db_id.startswith('manual::')
+    data = pl.get_payouts_for(db_id) if not manual else {'months': [], 'details': {}}
+    phone = phone or panelists.phone_for_email(email)
+    extra = ledger.personal_months('' if manual else db_id, email, phone)
     by_month = {m['month']: m for m in data['months']}
     for month, rows in extra.items():
         m = by_month.get(month)
@@ -153,7 +155,16 @@ def _my_payouts() -> dict:
         m['amount'] = round(m['amount'] + sum(r['amount'] for r in rows), 2)
         data['details'].setdefault(month, []).extend(rows)
     data['months'].sort(key=lambda m: m['month'], reverse=True)
+    for m in data['months']:
+        m['paid'] = m['month'] <= PAID_THROUGH
+    data['paid_amount'] = round(sum(m['amount'] for m in data['months'] if m['paid']), 2)
+    data['pending_amount'] = round(sum(m['amount'] for m in data['months'] if not m['paid']), 2)
+    data['paid_through'] = PAID_THROUGH
     return data
+
+
+def _my_payouts() -> dict:
+    return _payouts_for(session['db_id'], session.get('email', ''))
 
 
 @app.route('/api/payouts')
@@ -196,7 +207,14 @@ def _require_admin():
 def api_admin_interviewers():
     if not _require_admin():
         return jsonify({'ok': False, 'error': 'Not authorized'}), 403
-    return jsonify({'ok': True, 'interviewers': panelists.get_roster()})
+    rows = panelists.get_roster()
+    for r in rows:   # add demo evaluations / first-class reviews / mocks from the ledger
+        manual = r['db_id'].startswith('manual::')
+        months = ledger.personal_months('' if manual else r['db_id'], r.get('email', ''), r.get('phone', ''))
+        items = [x for v in months.values() for x in v]
+        r['total_amount'] = round(r['total_amount'] + sum(x['amount'] for x in items), 2)
+        r['total_count'] += len(items)
+    return jsonify({'ok': True, 'interviewers': rows})
 
 
 @app.route('/api/admin/payouts/<path:db_id>')
@@ -205,8 +223,9 @@ def api_admin_payouts(db_id):
         return jsonify({'ok': False, 'error': 'Not authorized'}), 403
     if not panelists.is_in_roster(db_id):
         return jsonify({'ok': False, 'error': 'Not found'}), 404
-    data = pl.get_payouts_for(db_id)
-    email = next((r['email'] for r in panelists.get_roster() if r['db_id'] == db_id), '')
+    who = next((r for r in panelists.get_roster() if r['db_id'] == db_id), {})
+    email = who.get('email', '')
+    data = _payouts_for(db_id, email, who.get('phone', ''))
     _apply_ack_status(data, email)
     return jsonify({'ok': True, 'name': pl.get_display_name_any(db_id), **data})
 

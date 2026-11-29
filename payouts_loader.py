@@ -311,8 +311,8 @@ def _load_second_opinion(service, warnings: list, month_keys: set) -> list:
     for sh in meta.get('sheets', []):
         tab = sh['properties']['title']
         month_key = _second_opinion_month_key(tab)
-        if month_key is None or month_key not in month_keys or month_key in SECOND_OPINION_PAID_MONTHS:
-            continue   # not a month tab, outside the rolling window, or already paid
+        if month_key is None or month_key not in month_keys:
+            continue   # not a month tab or outside the rolling window (paid months stay visible, flagged via PAID_THROUGH)
         res = service.spreadsheets().values().get(
             spreadsheetId=SECOND_OPINION_SHEET_ID, range=f"'{tab}'!A1:H",
             valueRenderOption='UNFORMATTED_VALUE').execute()

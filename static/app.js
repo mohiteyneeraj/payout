@@ -142,6 +142,12 @@
     `;
   }
 
+  function monthLabel(key) {   // '2026-10' -> 'Oct 2026'
+    const [y, m] = String(key || '').split('-');
+    const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return names[+m - 1] ? `${names[+m - 1]} ${y}` : String(key || '');
+  }
+
   function renderDashboardStats(container, data) {
     const months = data.months || [];
     const totalAmount = months.reduce((s, m) => s + m.amount, 0);
@@ -165,8 +171,9 @@
     }
 
     container.innerHTML = [
-      statCard({ label: 'Total earned', value: money(totalAmount), sub: `${totalCount} interview${totalCount === 1 ? '' : 's'}` }),
-      statCard({ label: 'Avg / interview', value: money(avg) }),
+      statCard({ label: 'Total earned', value: money(totalAmount), sub: `${totalCount} item${totalCount === 1 ? '' : 's'}` }),
+      statCard({ label: 'Paid', value: money(data.paid_amount || 0), sub: data.paid_through ? 'up to ' + monthLabel(data.paid_through) : '' }),
+      statCard({ label: 'Pending', value: money(data.pending_amount || 0) }),
       statCard({ label: 'Months active', value: months.length }),
       statCard({ label: 'Latest month', value: months.length ? months[0].label : '—', sub: trendSub }),
     ].join('');
@@ -232,7 +239,7 @@
     const totalAmount = data.months.reduce((s, m) => s + m.amount, 0);
     const totalCount  = data.months.reduce((s, m) => s + m.count, 0);
     dashSummary.textContent = data.months.length
-      ? `${money(totalAmount)} total across ${totalCount} interviews, ${data.months.length} month(s)`
+      ? `${money(totalAmount)} total across ${totalCount} items, ${data.months.length} month(s) · paid ${money(data.paid_amount || 0)}, pending ${money(data.pending_amount || 0)}`
       : 'No payout history found yet.';
 
     renderDashboardStats(dashStats, data);
@@ -272,7 +279,8 @@
     row.innerHTML = `
       <div>
         <div class="month-name">${month.label}</div>
-        <div class="month-count">${month.count} interview${month.count === 1 ? '' : 's'}</div>
+        <div class="month-count">${month.count} item${month.count === 1 ? '' : 's'}
+          ${month.paid === undefined ? '' : `<span class="pay-tag ${month.paid ? 'pay-paid' : 'pay-pending'}">${month.paid ? 'Paid' : 'Pending'}</span>`}</div>
         ${ackStatusHtml(month, opts.allowAcknowledge)}
       </div>
       <div style="display:flex; align-items:center;">
@@ -523,13 +531,13 @@
     const period = (status.ok && status.period) || '';
     const totalAmount = allInterviewers.reduce((s, i) => s + i.total_amount, 0);
     adminSummary.textContent = allInterviewers.length
-      ? `${allInterviewers.length} interviewer(s), ${money(totalAmount)} paid${period ? ` (${period})` : ''}`
-      : 'No interviewers found yet.';
+      ? `${allInterviewers.length} people, ${money(totalAmount)} total${period ? ` (${period})` : ''}`
+      : 'No one found yet.';
 
     adminStats.innerHTML = [
-      statCard({ label: 'Interviewers', value: allInterviewers.length }),
+      statCard({ label: 'People', value: allInterviewers.length }),
       statCard({ label: period ? `Paid ${period}` : 'Total paid', value: money(totalAmount) }),
-      statCard({ label: 'Avg / interviewer', value: money(allInterviewers.length ? totalAmount / allInterviewers.length : 0) }),
+      statCard({ label: 'Avg / person', value: money(allInterviewers.length ? totalAmount / allInterviewers.length : 0) }),
     ].join('');
 
     if (status.ok) {
@@ -693,7 +701,7 @@
     adminTable.innerHTML = '';
     const header = document.createElement('div');
     header.className = 'admin-row admin-row-head';
-    const cols = [['name', 'Name'], ['email', 'Email'], ['total_count', 'Interviews'], ['total_amount', 'Total']];
+    const cols = [['name', 'Name'], ['email', 'Email'], ['total_count', 'Items'], ['total_amount', 'Total']];
     header.innerHTML = cols.map(([key, label]) => {
       const arrow = adminSort.key === key ? (adminSort.dir === 1 ? ' ▲' : ' ▼') : '';
       return `<div class="sortable" data-key="${key}">${label}${arrow}</div>`;

@@ -8,6 +8,7 @@ Payees tab: payee_id | name | emails | phones | dbids | aliases | streams | inte
 Rows with status 'removed from source' are left out.
 """
 import os
+import re
 import time
 import threading
 
@@ -63,7 +64,10 @@ def _load():
             emails = [e.strip() for e in str(p.get('emails', '')).split(',') if e.strip()]
             cue = [e for e in emails if e.endswith('@cuemath.com')]
             people[pid] = {'name': str(p.get('name', '')).strip(), 'email': (cue or emails or [''])[0],
-                           'internal': str(p.get('internal', '')).strip().lower() == 'yes'}
+                           'internal': str(p.get('internal', '')).strip().lower() == 'yes',
+                           'emails': {e.lower() for e in emails},
+                           'phones': {re.sub(r'\D', '', x)[-10:] for x in str(p.get('phones', '')).split(',') if x.strip()},
+                           'dbids': {x.strip() for x in str(p.get('dbids', '')).split(',') if x.strip()}}
     return rows, people
 
 
@@ -144,3 +148,30 @@ def payee_detail(pid: str) -> dict:
         months.append({'month': m, 'label': _month_label(m), 'rows': items})
     return {'payee_id': pid, 'name': info.get('name') or (rows[0].get('payee_name', '') if rows else pid),
             'email': info.get('email', ''), 'streams': _streams(rows), 'months': months}
+
+
+# Streams the personal view reads from the ledger; interviews and second opinions come from
+# payouts_loader directly, so they are not repeated here.
+PERSONAL_STREAMS = ('Demo evaluation', 'First-class review', 'Training mock')
+
+
+def personal_months(db_id: str = '', email: str = '', phone: str = '') -> dict:
+    """{month: [row, ...]} of PERSONAL_STREAMS ledger rows for the payee matching this person
+    (by DBID, email or phone), in the personal view's row shape."""
+    load()
+    email = (email or '').strip().lower()
+    phone = re.sub(r'\D', '', phone or '')[-10:]
+    pids = {pid for pid, p in (_cache['payees'] or {}).items()
+            if (db_id and db_id in p.get('dbids', ())) or (email and email in p.get('emails', ()))
+            or (phone and phone in p.get('phones', ()))}
+    if not pids:
+        return {}
+    out = {}
+    for r in _cache['rows']:
+        if str(r.get('payee_id', '')).strip() in pids and r.get('stream') in PERSONAL_STREAMS:
+            out.setdefault(r['month'], []).append({
+                'candidate': str(r.get('candidate', '')), 'role': r['stream'],
+                'date': str(r.get('session_date', '')), 'amount': r['amount'],
+                'attendance': 'done', 'attendance_label': f"{r['stream']} - {r.get('detail', '')}".strip(' -'),
+            })
+    return out

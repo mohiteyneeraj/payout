@@ -136,11 +136,31 @@ def _apply_ack_status(data: dict, email: str) -> dict:
     return data
 
 
+def _my_payouts() -> dict:
+    """Interviews + second opinions (payouts_loader) plus demo evaluations, first-class reviews
+    and training mocks (Payout Ledger) for the logged-in person."""
+    db_id = session['db_id']
+    data = pl.get_payouts_for(db_id) if not db_id.startswith('manual::') else {'months': [], 'details': {}}
+    phone = panelists.phone_for_email(session.get('email', ''))
+    extra = ledger.personal_months('' if db_id.startswith('manual::') else db_id, session.get('email', ''), phone)
+    by_month = {m['month']: m for m in data['months']}
+    for month, rows in extra.items():
+        m = by_month.get(month)
+        if not m:
+            m = by_month[month] = {'month': month, 'label': ledger._month_label(month), 'count': 0, 'amount': 0.0}
+            data['months'].append(m)
+        m['count'] += len(rows)
+        m['amount'] = round(m['amount'] + sum(r['amount'] for r in rows), 2)
+        data['details'].setdefault(month, []).extend(rows)
+    data['months'].sort(key=lambda m: m['month'], reverse=True)
+    return data
+
+
 @app.route('/api/payouts')
 def api_payouts():
     if not session.get('db_id'):
         return jsonify({'ok': False, 'error': 'Not logged in'}), 401
-    data = pl.get_payouts_for(session['db_id'])
+    data = _my_payouts()
     _apply_ack_status(data, session.get('email', ''))
     return jsonify({'ok': True, 'name': session.get('name'), **data})
 
@@ -153,7 +173,7 @@ def api_payouts_acknowledge():
     if month < ACK_START_MONTH:
         return jsonify({'ok': False, 'error': 'This month is not open for sign-off.'}), 400
 
-    data = pl.get_payouts_for(session['db_id'])
+    data = _my_payouts()
     match = next((m for m in data['months'] if m['month'] == month), None)
     if not match:
         return jsonify({'ok': False, 'error': 'No payout found for that month.'}), 404

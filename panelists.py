@@ -184,3 +184,9 @@ def restore_panelist(email: str):
         'email': norm, 'name': existing.get('name', ''), 'phone': existing.get('phone', ''),
         'status': 'active', 'added_at': existing.get('added_at') or _now(),
     })
+
+
+def phone_for_email(email: str) -> str:
+    """Phone on file in the panelists tab for this email ('' if none)."""
+    r = _load_overlay().get(_norm_email(email)) or {}
+    return re.sub(r'\D', '', str(r.get('phone') or ''))

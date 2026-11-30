@@ -117,15 +117,14 @@
     <div id="ledgerChips" class="chip-row" role="tablist" aria-label="Payout category"></div>
     <div id="ledgerStats" class="stat-row"></div>
 
-    <div class="analytics-grid">
-      <div id="ledgerTrend" class="chart-card"></div>
-      <div id="ledgerBreakdown" class="chart-card"></div>
-    </div>
+    <div id="ledgerMoM" class="chart-card mom-card"></div>
 
-    <div class="admin-toolbar">
+    <div class="admin-toolbar ledger-toolbar">
       <input type="text" id="ledgerSearch" class="admin-search" placeholder="Search by name or email…">
+      <div id="ledgerSignFilter" class="seg" role="tablist" aria-label="Sign-off filter"></div>
     </div>
-    <div id="ledgerTable" class="admin-table"></div>
+    <div id="ledgerGroups" class="ledger-groups"></div>
+    <div id="ledgerInactive" class="ledger-inactive"></div>
     <p id="ledgerFooter" class="status-footer"></p>
   </section>
 

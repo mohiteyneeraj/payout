@@ -199,7 +199,7 @@
         if (hasOwnPayouts) {
           await loadDashboard();
         } else {
-          await loadAdminList();
+          await loadLedger();
         }
       } else {
         emailMsg.textContent = result.error || 'Incorrect email or PIN.';
@@ -794,16 +794,18 @@
   const ledgerEls = {
     summary: document.getElementById('ledgerSummary'), month: document.getElementById('ledgerMonth'),
     refresh: document.getElementById('ledgerRefresh'), chips: document.getElementById('ledgerChips'),
-    stats: document.getElementById('ledgerStats'), trend: document.getElementById('ledgerTrend'),
-    breakdown: document.getElementById('ledgerBreakdown'), search: document.getElementById('ledgerSearch'),
-    table: document.getElementById('ledgerTable'), footer: document.getElementById('ledgerFooter'),
+    stats: document.getElementById('ledgerStats'), mom: document.getElementById('ledgerMoM'),
+    search: document.getElementById('ledgerSearch'), sign: document.getElementById('ledgerSignFilter'),
+    groups: document.getElementById('ledgerGroups'), inactive: document.getElementById('ledgerInactive'),
+    footer: document.getElementById('ledgerFooter'),
     back: document.getElementById('ledgerBack'), dName: document.getElementById('ledgerDetailName'),
     dSub: document.getElementById('ledgerDetailSub'), dChips: document.getElementById('ledgerDetailChips'),
     dStats: document.getElementById('ledgerDetailStats'), dMonths: document.getElementById('ledgerDetailMonths'),
   };
-  const ledgerState = { data: null, stream: '', month: '', detail: null, detailStream: '' };
+  const ledgerState = { data: null, stream: '', month: '', sign: 'all', inactiveOpen: false,
+                        detail: null, detailStream: '' };
 
-  // amount + count for one person (or the org) under the current stream/month filter
+  // amount + count for one person (or the org) under a stream/month filter ('' = all)
   function sumStreams(streams, stream, month) {
     let amount = 0, count = 0;
     Object.entries(streams).forEach(([s, months]) => {
@@ -826,16 +828,31 @@
     container.querySelectorAll('.chip').forEach(b => b.addEventListener('click', () => onPick(b.dataset.key)));
   }
 
+  const isPaidMonth = m => ledgerState.data && m <= ledgerState.data.paid_through;
+  const payTag = m => `<span class="pay-tag ${isPaidMonth(m) ? 'pay-paid' : 'pay-pending'}">${isPaidMonth(m) ? 'Paid' : 'Pending'}</span>`;
+  function signedOn(at) {   // '2026-11-28 14:02:11' -> '28 Nov'
+    const d = new Date(String(at).replace(' ', 'T'));
+    return isNaN(d) ? '' : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  }
+  function signPill(p, month) {
+    if (month < ledgerState.data.ack_start_month) return '<span class="sign-pill sign-na">Not asked</span>';
+    const at = (p.acks || {})[month];
+    return at !== undefined
+      ? `<span class="sign-pill sign-yes" title="Signed off ${escapeHtml(at)}">✓ Signed${signedOn(at) ? ` · ${signedOn(at)}` : ''}</span>`
+      : '<span class="sign-pill sign-no">Not yet</span>';
+  }
+
   async function loadLedger(force) {
     showScreen(screenAdminLedger);
     if (!ledgerState.data || force) {
-      showLoading(ledgerEls.table);
-      ledgerEls.stats.innerHTML = '';
+      showLoading(ledgerEls.groups);
+      ledgerEls.stats.innerHTML = ''; ledgerEls.mom.innerHTML = ''; ledgerEls.inactive.innerHTML = '';
       const data = await api('/api/admin/ledger' + (force ? '?refresh=1' : ''));
       if (!data.ok) { showScreen(screenEmail); return; }
       ledgerState.data = data;
-      ledgerEls.month.innerHTML = '<option value="">All months</option>' +
-        data.months.map(m => `<option value="${m.month}">${escapeHtml(m.label)}</option>`).join('');
+      if (!data.months.some(m => m.month === ledgerState.month)) ledgerState.month = (data.months[0] || {}).month || '';
+      ledgerEls.month.innerHTML = data.months.map(m =>
+        `<option value="${m.month}">${escapeHtml(m.label)}${m.month <= data.paid_through ? '' : ' (pending)'}</option>`).join('');
       ledgerEls.month.value = ledgerState.month;
     }
     renderLedger();
@@ -847,75 +864,157 @@
     d.streams.forEach(s => { totals[s] = sumStreams({ [s]: d.totals[s] || {} }, '', month).amount; });
     renderChips(ledgerEls.chips, d.streams, totals, stream, key => { ledgerState.stream = key; renderLedger(); });
 
-    const people = d.payees.map(p => ({ ...p, ...sumStreams(p.streams, stream, month) }))
-      .filter(p => p.count > 0);
+    const label = (d.months.find(m => m.month === month) || {}).label || '';
+    // everyone who has ever had a payout in the chosen category; active = paid something this month
+    const everyone = d.payees.map(p => ({ ...p, ...sumStreams(p.streams, stream, month),
+                                          ever: sumStreams(p.streams, stream, '').amount }))
+      .filter(p => p.ever > 0);
+    const active = everyone.filter(p => p.amount > 0);
+    const inactive = everyone.filter(p => !(p.amount > 0));
+    const asked = month >= d.ack_start_month;
+    const signed = active.filter(p => (p.acks || {})[month] !== undefined);
     const org = sumStreams(d.totals, stream, month);
-    const monthLabel = month ? (d.months.find(m => m.month === month) || {}).label : '';
-    const period = monthLabel || (d.months.length
-      ? `${shortMonthLabel(d.months[d.months.length - 1].label)} – ${shortMonthLabel(d.months[0].label)}` : '');
-    ledgerEls.summary.textContent = `${stream || 'All categories'} · ${period}`;
 
-    const unit = stream ? (STREAM_UNITS[stream] || 'item') : 'item';
+    ledgerEls.summary.innerHTML = `${escapeHtml(stream || 'All categories')} · ${escapeHtml(label)} ${payTag(month)}`;
     ledgerEls.stats.innerHTML = [
-      statCard({ label: 'Total payout', value: money(org.amount), sub: period }),
-      statCard({ label: 'People', value: people.length }),
-      statCard({ label: stream ? `${unit}s` : 'Items', value: org.count.toLocaleString('en-IN') }),
-      statCard({ label: 'Avg / person', value: money(people.length ? org.amount / people.length : 0) }),
+      statCard({ label: 'Total payout', value: money(org.amount), sub: plural(org.count, stream ? (STREAM_UNITS[stream] || 'item') : 'item') }),
+      statCard({ label: 'Active people', value: active.length, sub: `got a payout in ${shortMonthLabel(label)}` }),
+      statCard({ label: 'Signed off', value: asked ? signed.length : '—',
+                 sub: asked ? `${active.length ? Math.round(signed.length / active.length * 100) : 0}% of active` : 'sign-off not asked', trendClass: asked ? 'trend-up' : '' }),
+      statCard({ label: 'Not yet signed', value: asked ? active.length - signed.length : '—',
+                 sub: asked ? 'still to acknowledge' : '', trendClass: asked && active.length > signed.length ? 'trend-down' : '' }),
+      statCard({ label: 'Inactive', value: inactive.length, sub: `₹0 in ${shortMonthLabel(label)}` }),
     ].join('');
 
-    // trend: one bar per month for the chosen category (all months, even when one is picked)
-    const trendRows = d.months.slice().reverse().map(m => {
-      const v = sumStreams(d.totals, stream, m.month);
-      return { label: m.label, shortLabel: shortMonthLabel(m.label), value: v.amount, sub: plural(v.count, unit) };
-    });
-    renderTrendChart(ledgerEls.trend, trendRows, { title: `${stream || 'All categories'} — payout per month` });
+    renderMoM();
 
-    // breakdown: share by category (All) or top people (one category)
-    if (!stream) {
-      const rows = d.streams.map(s => ({ s, ...sumStreams({ [s]: d.totals[s] || {} }, '', month) }))
-        .filter(r => r.count).sort((a, b) => b.amount - a.amount);
-      const max = Math.max(1, ...rows.map(r => r.amount));
-      ledgerEls.breakdown.innerHTML = `<div class="chart-title">By category${monthLabel ? ` — ${escapeHtml(monthLabel)}` : ''}</div>
-        <div class="breakdown">${rows.map(r => `
-          <div class="breakdown-row" data-key="${escapeHtml(r.s)}" title="Show only ${escapeHtml(r.s)}">
-            <div class="breakdown-name">${dot(r.s)}${escapeHtml(r.s)}</div>
-            <div class="breakdown-val">${money(r.amount)} · ${Math.round(r.amount / (org.amount || 1) * 100)}%</div>
-            <div class="breakdown-track"><div class="breakdown-fill" style="width:${Math.max(2, r.amount / max * 100)}%;background:${streamColor(r.s)}"></div></div>
-            <div class="breakdown-sub">${plural(r.count, STREAM_UNITS[r.s] || 'item')}</div>
-          </div>`).join('')}</div>`;
-      ledgerEls.breakdown.querySelectorAll('.breakdown-row').forEach(el =>
-        el.addEventListener('click', () => { ledgerState.stream = el.dataset.key; renderLedger(); }));
-    } else {
-      const top = people.slice().sort((a, b) => b.amount - a.amount).slice(0, 8)
-        .map(p => ({ label: p.name, value: p.amount }));
-      renderLeaderboard(ledgerEls.breakdown, top, { title: `Top ${stream.toLowerCase()} payouts` });
-    }
+    const signCounts = { all: active.length, yes: signed.length, no: active.length - signed.length };
+    ledgerEls.sign.classList.toggle('hidden', !asked);
+    ledgerEls.sign.innerHTML = [['all', 'All'], ['yes', 'Signed'], ['no', 'Not yet']].map(([k, t]) => `
+      <button class="seg-btn${ledgerState.sign === k ? ' active' : ''}" data-k="${k}" role="tab" aria-selected="${ledgerState.sign === k}">
+        ${t}<span class="seg-n">${signCounts[k]}</span></button>`).join('');
+    ledgerEls.sign.querySelectorAll('.seg-btn').forEach(b => b.addEventListener('click', () => {
+      ledgerState.sign = b.dataset.k; renderLedger();
+    }));
 
-    renderLedgerTable(people);
-    ledgerEls.footer.textContent = `Source: Payout Ledger sheet · last read ${d.last_loaded}` +
-      (d.error ? ` · ${d.error}` : '');
+    renderGroups(active, label, asked);
+    renderInactive(inactive, label);
+    ledgerEls.footer.textContent = `Source: Payout Ledger sheet · last read ${d.last_loaded}` + (d.error ? ` · ${d.error}` : '');
   }
 
-  function renderLedgerTable(people) {
+  // streams x months table; click a month to switch to it, a row to filter by that category
+  function renderMoM() {
+    const d = ledgerState.data, { stream, month } = ledgerState;
+    const months = d.months.slice().reverse();
+    const rows = d.streams.map(s => ({ s, cells: months.map(m => sumStreams({ [s]: d.totals[s] || {} }, '', m.month)) }));
+    const tot = months.map(m => sumStreams(d.totals, '', m.month));
+    const cell = (v, s) => v.amount
+      ? `<div class="mom-amt">${money(v.amount)}</div><div class="mom-n">${plural(v.count, s ? (STREAM_UNITS[s] || 'item') : 'item')}</div>`
+      : '<div class="mom-zero">—</div>';
+    ledgerEls.mom.innerHTML = `<div class="chart-title">Month-on-month by payout type</div>
+      <div class="mom-scroll"><table class="mom-table">
+        <thead><tr><th>Payout type</th>${months.map(m => `
+          <th class="mom-month${m.month === month ? ' sel' : ''}" data-m="${m.month}" title="Show ${escapeHtml(m.label)}">
+            ${escapeHtml(shortMonthLabel(m.label))}<div>${payTag(m.month)}</div></th>`).join('')}</tr></thead>
+        <tbody>${rows.map(r => `
+          <tr class="mom-row${r.s === stream ? ' sel' : ''}" data-s="${escapeHtml(r.s)}" title="Show only ${escapeHtml(r.s)}">
+            <th>${dot(r.s)}${escapeHtml(r.s)}</th>
+            ${r.cells.map((v, i) => `<td class="${months[i].month === month ? 'sel' : ''}">${cell(v, r.s)}</td>`).join('')}</tr>`).join('')}
+          <tr class="mom-total"><th>Total</th>${tot.map((v, i) =>
+            `<td class="${months[i].month === month ? 'sel' : ''}">${cell(v, '')}</td>`).join('')}</tr>
+        </tbody></table></div>`;
+    ledgerEls.mom.querySelectorAll('.mom-month').forEach(th => th.addEventListener('click', () => {
+      ledgerState.month = th.dataset.m; ledgerEls.month.value = th.dataset.m; renderLedger();
+    }));
+    ledgerEls.mom.querySelectorAll('.mom-row').forEach(tr => tr.addEventListener('click', () => {
+      ledgerState.stream = ledgerState.stream === tr.dataset.s ? '' : tr.dataset.s; renderLedger();
+    }));
+  }
+
+  function matchesSearch(p) {
     const q = ledgerEls.search.value.trim().toLowerCase();
-    const list = people.filter(p => !q || p.name.toLowerCase().includes(q) || (p.email || '').toLowerCase().includes(q))
-      .sort((a, b) => b.amount - a.amount);
-    const t = ledgerEls.table;
-    t.innerHTML = `<div class="admin-row admin-row-head ledger-row">
-      <div>Name</div><div>Email</div><div>Categories</div><div>Items</div><div style="text-align:right">Total</div></div>`;
-    if (!list.length) { t.insertAdjacentHTML('beforeend', '<div class="empty-state">No matches.</div>'); return; }
+    return !q || p.name.toLowerCase().includes(q) || (p.email || '').toLowerCase().includes(q);
+  }
+
+  // one section per payout type; a person paid in two types shows in both
+  function renderGroups(active, label, asked) {
+    const d = ledgerState.data, { stream, month, sign } = ledgerState;
+    const keep = p => matchesSearch(p) && (!asked || sign === 'all'
+      || (sign === 'yes') === ((p.acks || {})[month] !== undefined));
+    const streams = stream ? [stream] : d.streams;
+    ledgerEls.groups.innerHTML = '';
+    let shown = 0;
+    streams.forEach(s => {
+      const all = active.map(p => ({ ...p, here: sumStreams(p.streams, s, month) })).filter(p => p.here.amount > 0);
+      if (!all.length) return;
+      const list = all.filter(keep).sort((a, b) => b.here.amount - a.here.amount);
+      const total = all.reduce((t, p) => t + p.here.amount, 0);
+      const nSigned = all.filter(p => (p.acks || {})[month] !== undefined).length;
+      shown += list.length;
+      const sec = document.createElement('section');
+      sec.className = 'ledger-group';
+      sec.innerHTML = `
+        <div class="group-head">
+          <div class="group-title">${dot(s)}${escapeHtml(s)}<span class="group-n">${plural(all.length, 'person').replace('persons', 'people')}</span></div>
+          <div class="group-meta">${asked ? `<span class="group-signed">${nSigned}/${all.length} signed</span>` : ''}<span class="group-total">${money(total)}</span></div>
+        </div>
+        <div class="admin-table">
+          <div class="admin-row admin-row-head group-row"><div>Name</div><div>Email</div><div>${escapeHtml(STREAM_UNITS[s] || 'item')}s</div><div>Sign-off</div><div style="text-align:right">${escapeHtml(shortMonthLabel(label))}</div></div>
+        </div>`;
+      const t = sec.querySelector('.admin-table');
+      if (!list.length) t.insertAdjacentHTML('beforeend', '<div class="empty-state small">No one matches this filter.</div>');
+      list.forEach(p => {
+        const others = Object.keys(p.streams).filter(x => x !== s && sumStreams(p.streams, x, month).amount > 0);
+        const row = document.createElement('div');
+        row.className = 'admin-row group-row';
+        row.innerHTML = `
+          <div>${escapeHtml(p.name)}${p.internal ? '<span class="internal-tag">internal</span>' : ''}
+            ${others.length ? `<div class="also">also ${others.map(x => `${dot(x)}${escapeHtml(x)}`).join(', ')}</div>` : ''}</div>
+          <div class="admin-email">${escapeHtml(p.email || '—')}</div>
+          <div>${p.here.count}</div>
+          <div>${signPill(p, month)}</div>
+          <div class="admin-amount">${money(p.here.amount)}</div>`;
+        row.addEventListener('click', () => loadLedgerDetail(p.payee_id));
+        t.appendChild(row);
+      });
+      ledgerEls.groups.appendChild(sec);
+    });
+    if (!ledgerEls.groups.children.length || (!shown && ledgerEls.search.value.trim())) {
+      if (!ledgerEls.groups.children.length) ledgerEls.groups.innerHTML = `<div class="empty-state">No payouts in ${escapeHtml(label)}.</div>`;
+    }
+  }
+
+  // people with ₹0 this month: listed apart, greyed out, collapsed by default
+  function renderInactive(inactive, label) {
+    const d = ledgerState.data, { stream } = ledgerState;
+    const list = inactive.filter(matchesSearch).map(p => {
+      const ms = Object.entries(p.streams).filter(([s]) => !stream || s === stream)
+        .flatMap(([, m]) => Object.keys(m)).sort();
+      return { ...p, last: ms[ms.length - 1] || '' };
+    }).sort((a, b) => b.last.localeCompare(a.last) || a.name.localeCompare(b.name));
+    if (!inactive.length) { ledgerEls.inactive.innerHTML = ''; return; }
+    ledgerEls.inactive.innerHTML = `
+      <button class="inactive-head" aria-expanded="${ledgerState.inactiveOpen}">
+        <span class="month-chevron">${ledgerState.inactiveOpen ? '▼' : '▶'}</span>
+        Inactive in ${escapeHtml(label)} <span class="group-n">${plural(inactive.length, 'person').replace('persons', 'people')} · no payout this month</span>
+      </button>
+      <div class="admin-table inactive-table${ledgerState.inactiveOpen ? '' : ' hidden'}">
+        <div class="admin-row admin-row-head inactive-row"><div>Name</div><div>Email</div><div>Payout types</div><div style="text-align:right">Last payout</div></div>
+      </div>`;
+    const t = ledgerEls.inactive.querySelector('.admin-table');
     list.forEach(p => {
-      const cats = Object.keys(p.streams).filter(s => sumStreams(p.streams, s, ledgerState.month).count);
       const row = document.createElement('div');
-      row.className = 'admin-row ledger-row';
+      row.className = 'admin-row inactive-row';
       row.innerHTML = `
-        <div>${escapeHtml(p.name)}${p.internal ? '<span class="internal-tag">internal</span>' : ''}</div>
+        <div>${escapeHtml(p.name)}<span class="sign-pill sign-off">Inactive</span></div>
         <div class="admin-email">${escapeHtml(p.email || '—')}</div>
-        <div class="cat-badges">${cats.map(s => `<span class="cat-badge">${dot(s)}${escapeHtml(s)}</span>`).join('')}</div>
-        <div>${p.count}</div>
-        <div class="admin-amount">${money(p.amount)}</div>`;
+        <div class="cat-badges">${Object.keys(p.streams).filter(s => !stream || s === stream).map(s => `<span class="cat-badge">${dot(s)}${escapeHtml(s)}</span>`).join('')}</div>
+        <div style="text-align:right">${p.last ? escapeHtml(monthLabel(p.last)) : '—'}</div>`;
       row.addEventListener('click', () => loadLedgerDetail(p.payee_id));
       t.appendChild(row);
+    });
+    ledgerEls.inactive.querySelector('.inactive-head').addEventListener('click', () => {
+      ledgerState.inactiveOpen = !ledgerState.inactiveOpen; renderInactive(inactive, label);
     });
   }
 
@@ -999,7 +1098,7 @@
       if (hasOwnPayouts) {
         await loadDashboard();
       } else if (isAdmin) {
-        await loadAdminList();
+        await loadLedger();
       } else {
         showScreen(screenEmail);
       }

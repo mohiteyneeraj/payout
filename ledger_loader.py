@@ -39,6 +39,16 @@ def _month_label(key: str) -> str:
         return key
 
 
+def _units(r) -> int:
+    """How many interviews / reviews / demos / mocks a ledger row stands for. Usually 1; review-buddy
+    lines carry a whole month: 'N full reviews x Rs' counts N, the matching tool/meeting-time line 0."""
+    key = str(r.get('item_id', ''))
+    if key.startswith('fcpbuddy:') and ':partial:' not in key:
+        m = re.match(r'\s*(\d+)\s+full reviews', str(r.get('detail', '')))
+        return int(m.group(1)) if m else 0
+    return 1
+
+
 def _load():
     svc = pl._build_service()
     res = svc.spreadsheets().values().batchGet(
@@ -57,6 +67,7 @@ def _load():
     for r in rows:
         r['amount'] = _num(r.get('amount'))
         r['month'] = str(r.get('month', '')).strip()
+        r['units'] = _units(r)
     people = {}
     for p in records(payees):
         pid = str(p.get('payee_id', '')).strip()
@@ -93,10 +104,28 @@ def _streams(rows):
     return [s for s in STREAM_ORDER if s in found] + sorted(found - set(STREAM_ORDER))
 
 
-def overview() -> dict:
-    """Totals by stream x month and per person, for the admin category view."""
+def _ack_index(acks):
+    """acknowledgments-tab rows -> ({email: {month: at}}, {db_id: {month: at}})."""
+    by_email, by_db = {}, {}
+    for a in acks or []:
+        month, at = str(a.get('month', '')).strip(), str(a.get('acknowledged_at', '')).strip()
+        if not month:
+            continue
+        em, db = str(a.get('email', '')).strip().lower(), str(a.get('db_id', '')).strip()
+        if em:
+            by_email.setdefault(em, {})[month] = at
+        if db:
+            by_db.setdefault(db, {})[month] = at
+    return by_email, by_db
+
+
+def overview(acks=None) -> dict:
+    """Totals by stream x month and per person, for the admin category view. `acks` are the
+    acknowledgments-tab rows; each person gets {month: acknowledged_at} matched by any of their
+    emails or DBIDs."""
     load()
     rows, people = _cache['rows'], _cache['payees']
+    ack_email, ack_db = _ack_index(acks)
     months = sorted({r['month'] for r in rows if r['month']}, reverse=True)
     by_stream_month = {}
     by_payee = {}
@@ -105,20 +134,27 @@ def overview() -> dict:
         s, m, amt = r['stream'], r['month'], r['amount']
         cell = by_stream_month.setdefault(s, {}).setdefault(m, {'amount': 0.0, 'count': 0})
         cell['amount'] += amt
-        cell['count'] += 1
+        cell['count'] += r['units']
         st = str(r.get('status', '')).strip() or 'approved'
         sc = statuses.setdefault(s, {}).setdefault(st, {'amount': 0.0, 'count': 0})
         sc['amount'] += amt
-        sc['count'] += 1
+        sc['count'] += r['units']
         pid = str(r.get('payee_id', '')).strip() or f"name::{r.get('payee_name', '')}"
         info = people.get(pid, {})
-        p = by_payee.setdefault(pid, {'payee_id': pid, 'name': info.get('name') or r.get('payee_name', ''),
-                                      'email': info.get('email', ''), 'internal': info.get('internal', False),
-                                      'streams': {}})
+        p = by_payee.get(pid)
+        if p is None:
+            signed = {}
+            for e in info.get('emails', ()):
+                signed.update(ack_email.get(e, {}))
+            for d in info.get('dbids', ()):
+                signed.update(ack_db.get(d, {}))
+            p = by_payee[pid] = {'payee_id': pid, 'name': info.get('name') or r.get('payee_name', ''),
+                                 'email': info.get('email', ''), 'internal': info.get('internal', False),
+                                 'streams': {}, 'acks': signed}
         ps = p['streams'].setdefault(s, {})
         pm = ps.setdefault(m, {'amount': 0.0, 'count': 0})
         pm['amount'] += amt
-        pm['count'] += 1
+        pm['count'] += r['units']
     return {
         'streams': _streams(rows),
         'months': [{'month': m, 'label': _month_label(m)} for m in months],

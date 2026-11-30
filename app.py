@@ -242,9 +242,12 @@ def api_admin_ledger():
     """All payout streams from the Payout Ledger sheet, for the category view."""
     if not _require_admin():
         return jsonify({'ok': False, 'error': 'Not authorized'}), 403
-    if request.args.get('refresh'):
+    force = bool(request.args.get('refresh'))
+    if force:
         ledger.load(force=True)
-    return jsonify({'ok': True, **ledger.overview()})
+    acks = store.read_tab('acknowledgments', force=force)
+    return jsonify({'ok': True, **ledger.overview(acks), 'ack_start_month': ACK_START_MONTH,
+                    'paid_through': PAID_THROUGH})
 
 
 @app.route('/api/admin/ledger/payee/<path:payee_id>')

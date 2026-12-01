@@ -211,3 +211,77 @@ def personal_months(db_id: str = '', email: str = '', phone: str = '') -> dict:
                 'attendance': 'done', 'attendance_label': f"{r['stream']} - {r.get('detail', '')}".strip(' -'),
             })
     return out
+
+
+# ── Review-buddy logs: each buddy's own tab in that month's "Review Buddy Payout" sheet ──────
+# Shown as-is (the tabs have different layouts) on the person's page, so they and admins can see
+# the reviews, tool time and meetings the first-class-review payout is based on.
+REVIEW_BUDDY_SHEETS = {'2026-11': '1iFtHQVYSR7OWlb0e4oSC4K56oE6QPMDmXYTyfo17KWU'}
+_log_cache = {}          # month -> {'ts', 'tabs': {title: rows}}
+_MAX_LOG_ROWS = 400
+
+
+def _letters(s):
+    return re.sub(r'[^a-z]', '', str(s).lower())
+
+
+def _buddy_tabs(month):
+    c = _log_cache.get(month)
+    if c and time.time() - c['ts'] < CACHE_TTL:
+        return c['tabs']
+    sid = REVIEW_BUDDY_SHEETS[month]
+    svc = pl._build_service()
+    titles = [s['properties']['title'] for s in svc.spreadsheets().get(
+        spreadsheetId=sid, fields='sheets.properties.title').execute()['sheets']]
+    titles = [t for t in titles if 'compiled' not in t.lower()]
+    res = svc.spreadsheets().values().batchGet(spreadsheetId=sid, ranges=[f"'{t}'!A1:Q{_MAX_LOG_ROWS}" for t in titles],
+                                               valueRenderOption='FORMATTED_VALUE').execute()['valueRanges']
+    tabs = {}
+    for t, vr in zip(titles, res):
+        rows = [[str(c).strip() for c in r] for r in vr.get('values', [])]
+        rows = [r for r in rows if any(r)]
+        width = max((max((i + 1 for i, c in enumerate(r) if c), default=0) for r in rows), default=0)
+        tabs[t] = [r[:width] + [''] * (width - len(r[:width])) for r in rows]
+    _log_cache[month] = {'ts': time.time(), 'tabs': tabs}
+    return tabs
+
+
+def _tab_for(name, tabs):
+    """The buddy tab whose title is this person's name or first name (letters only, any case)."""
+    full, parts = _letters(name), [_letters(p) for p in str(name).replace('.', ' ').split() if _letters(p)]
+    for t in tabs:
+        k = _letters(t)
+        if k and (k == full or k in parts or (len(k) > 4 and k in full)):
+            return t
+    return None
+
+
+def review_logs(pids) -> list:
+    """[{month, label, tab, rows}] for the payees `pids`, newest month first."""
+    load()
+    pids = set(pids)
+    names = [(_cache['payees'] or {}).get(p, {}).get('name', '') for p in pids]
+    out = []
+    for month in sorted(REVIEW_BUDDY_SHEETS, reverse=True):
+        # only people paid for first-class reviews that month, so a namesake never sees someone else's log
+        if not any(str(r.get('payee_id', '')).strip() in pids and r.get('stream') == 'First-class review'
+                   and r['month'] == month for r in _cache['rows']):
+            continue
+        try:
+            tabs = _buddy_tabs(month)
+        except Exception as exc:
+            print(f'[ledger_loader] review log {month}: {exc}', flush=True)
+            continue
+        tab = next((t for t in (_tab_for(n, tabs) for n in names if n) if t), None)
+        if tab:
+            out.append({'month': month, 'label': _month_label(month), 'tab': tab, 'rows': tabs[tab]})
+    return out
+
+
+def payees_matching(db_id: str = '', email: str = '', phone: str = '') -> set:
+    load()
+    email = (email or '').strip().lower()
+    phone = re.sub(r'\D', '', phone or '')[-10:]
+    return {pid for pid, p in (_cache['payees'] or {}).items()
+            if (db_id and db_id in p.get('dbids', ())) or (email and email in p.get('emails', ()))
+            or (phone and phone in p.get('phones', ()))}

@@ -257,6 +257,23 @@ def api_admin_ledger_payee(payee_id):
     return jsonify({'ok': True, **ledger.payee_detail(payee_id)})
 
 
+@app.route('/api/admin/ledger/payee/<path:payee_id>/review-log')
+def api_admin_review_log(payee_id):
+    if not _require_admin():
+        return jsonify({'ok': False, 'error': 'Not authorized'}), 403
+    return jsonify({'ok': True, 'logs': ledger.review_logs([payee_id])})
+
+
+@app.route('/api/payouts/review-log')
+def api_my_review_log():
+    if not session.get('db_id'):
+        return jsonify({'ok': False, 'error': 'Not logged in'}), 401
+    db_id, email = session['db_id'], session.get('email', '')
+    pids = ledger.payees_matching('' if db_id.startswith('manual::') else db_id, email,
+                                  panelists.phone_for_email(email))
+    return jsonify({'ok': True, 'logs': ledger.review_logs(sorted(pids)) if pids else []})
+
+
 @app.route('/api/admin/pins')
 def api_admin_pins():
     if not _require_admin():

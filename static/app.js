@@ -252,6 +252,10 @@
       data.months.forEach(m => monthList.appendChild(renderMonthCard(m, data.details[m.month] || [], { allowAcknowledge: true })));
     }
 
+    const dashLog = document.getElementById('dashReviewLog');
+    dashLog.innerHTML = '';
+    api('/api/payouts/review-log').then(r => { if (r.ok) renderReviewLogs(dashLog, r.logs); });
+
     const status = await api('/api/status');
     if (status.ok) {
       statusFooter.textContent = `Data last synced: ${status.last_loaded}`;
@@ -778,6 +782,31 @@
     }
   }
 
+  // ── Review log: the buddy's own tab of the Review Buddy Payout sheet, shown as-is ──
+  function renderReviewLogs(container, logs) {
+    container.innerHTML = '';
+    (logs || []).forEach(l => {
+      const card = document.createElement('div');
+      card.className = 'month-card review-log';
+      const rows = l.rows.map(r => {
+        const total = /^total/i.test(r.find(c => c) || '');
+        return `<tr${total ? ' class="log-total"' : ''}>${r.map(c => `<td>${escapeHtml(c)}</td>`).join('')}</tr>`;
+      }).join('');
+      card.innerHTML = `
+        <div class="month-row">
+          <div>
+            <div class="month-name">Review log · ${escapeHtml(l.label)}</div>
+            <div class="month-count">First-class reviews, tool time and meetings as logged in the Review Buddy sheet (tab "${escapeHtml(l.tab)}") · ${l.rows.length} rows</div>
+          </div>
+          <div class="month-chevron">▶</div>
+        </div>
+        <div class="month-details hidden"><div class="log-scroll"><table class="log-table"><tbody>${rows}</tbody></table></div></div>`;
+      const head = card.querySelector('.month-row'), body = card.querySelector('.month-details');
+      head.addEventListener('click', () => body.classList.toggle('hidden', !card.classList.toggle('open')));
+      container.appendChild(card);
+    });
+  }
+
   // ── Admin: All Payouts (every stream, from the Payout Ledger sheet) ──
   const STREAM_COLORS = {
     'Interview': '#3B82F6', 'Interview review': '#93C5FD', 'Second opinion': '#8B5CF6',
@@ -1032,6 +1061,13 @@
     ledgerState.detail = data;
     ledgerState.detailStream = data.streams.includes(ledgerState.stream) ? ledgerState.stream : '';
     renderLedgerDetail();
+    const logEl = document.getElementById('ledgerDetailLog');
+    logEl.innerHTML = '';
+    if (data.streams.includes('First-class review')) {
+      api(`/api/admin/ledger/payee/${encodeURIComponent(pid)}/review-log`).then(r => {
+        if (r.ok && ledgerState.detail === data) renderReviewLogs(logEl, r.logs);
+      });
+    }
   }
 
   function renderLedgerDetail() {
